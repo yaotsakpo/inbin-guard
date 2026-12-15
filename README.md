@@ -48,6 +48,12 @@ for await (const m of query({ prompt: "Handle my inbox", options: { hooks: claud
 }
 ```
 
+> **Approver key.** `ConsoleApprover` is for development: its signing key lives in the agent's own
+> process, so a compromised agent process could sign its own approval. The approval binding (hash
+> of the exact call, single use, 15-minute expiry) stops replay and swapped arguments, not a process
+> that holds the key. An approver outside the agent's process (webhook or email) is the first
+> phase-2 item.
+
 `claudeHooks` checks every tool call (PreToolUse) and every skill shell command
 (PreSkillShellCommand, checked as a Bash call), indexes tool results and failures, and labels
 slash-command and MCP-prompt expansions (UserPromptExpansion) as `tool_result`.
