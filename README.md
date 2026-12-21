@@ -16,7 +16,8 @@ runs:
 No model is in any decision. Every decision comes with a trace of each value, the channels it was
 seen on and the rule that matched.
 
-Status: developer preview, phase 1 (core, Claude Agent SDK adapter, console approver).
+Status: developer preview, phase 1 (core, adapters for the Claude Agent SDK, LangChain/LangGraph,
+the OpenAI Agents SDK and the Vercel AI SDK, console approver).
 
 ## Evidence
 
@@ -70,6 +71,78 @@ file tools (Write, Edit, MultiEdit, NotebookEdit) and the subagent tools (Task, 
 sinks, so a received code or secret is held before it is written to a file or handed to a subagent.
 TodoWrite is a known non-sink.
 
+## Other agent frameworks
+
+The guard is the same in every framework: `createGuard(...)` once, then wrap your tools so each call
+is authorized before it runs. A held-and-refused call throws, so the agent sees a tool error and the
+tool never executes. The gap each wrapper closes is named below.
+
+### LangChain / LangGraph
+
+The stock `HumanInTheLoopMiddleware` binds an approval to the resume event, not to the action
+payload, so a call resumed from a checkpoint runs whatever arguments are present. `guardTool` binds
+the approval to the exact tool name and canonical arguments and checks it at the call, so the call
+that runs is the call that was approved.
+
+```ts
+import { guardTools } from "inbin-guard/langchain";
+
+const safeTools = guardTools(guard, [payInvoice, sendEmail]);
+// pass safeTools to createReactAgent / bindTools as usual.
+```
+
+The session id is read from `config.configurable.inbin_session_id` (one agent run, one session);
+the call id from the run id. `@langchain/core` is an optional peer dependency.
+
+### OpenAI Agents SDK
+
+The SDK pauses and resumes tool calls via `RunState`, but does not bind the approved call to the
+executed call. `guardTool` wraps the tool's `invoke`, parses the SDK's JSON-string input, and
+authorizes the exact arguments.
+
+```ts
+import { guardTools } from "inbin-guard/openai";
+
+const agent = new Agent({ tools: guardTools(guard, [payInvoice, sendEmail]), /* ... */ });
+```
+
+The session id is read from a field on the run context (`inbinSessionId` by default); the call id
+from the tool call. `@openai/agents` is an optional peer dependency.
+
+### Vercel AI SDK
+
+The AI SDK's own docs say that with `toolApproval` "a client that crafts a valid-looking approval for
+a schema-conforming input can bypass the human-in-the-loop step," because the approval is not bound
+to the exact input that executes. `guardTools` binds the approval to a digest of the tool name and
+canonical arguments and checks it at execution, so a crafted approval does not match. Use it instead
+of, or beneath, `toolApproval`.
+
+```ts
+import { guardTools } from "inbin-guard/vercel";
+
+const result = await generateText({
+  model, messages,
+  tools: guardTools(guard, { payInvoice, sendEmail }, { sessionId: run.id }),
+});
+```
+
+A tool's name is the key in the tool set; a tool with no `execute` (a client-side tool) passes
+through unchanged. The call id comes from the SDK's `toolCallId`. `ai` is an optional peer
+dependency.
+
+## The approval binding, and OpenID AAuth
+
+An approval binds one exact call: `callDigest` is a SHA-256 over the canonical JSON ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785))
+of the tool name and arguments, the approver signs it (Ed25519), and it is consumed once at the
+dispatch boundary. This is the same shape as OpenID AAuth R3's per-call proposals: the digest is the
+role of R3's `r3_s256` (the SHA-256 that pins the exact proposal), and the single-use consumption is
+R3's `per-call` access mode, where no credential held in advance is sufficient and the grant is
+consumed by that one call. A runnable mapping to the AAuth #8 conformance cases that fall in this
+scope (binding, single use, who signed, the hold window) is in
+[test/conformance/aauth8.test.ts](test/conformance/aauth8.test.ts); it does not cover the
+authority or identity half of that suite, which is the resource's and the issuer's job, not the
+agent-side guard's.
+
 ## Channels
 
 `owner` (the person's own prompt), `verified_sender` (set only by a tool that authenticates the
@@ -83,7 +156,9 @@ sender, such as Inbin), `email`, `web`, `document`, `tool_result` (any undeclare
   checked for received codes and secrets, but `rm -rf ~` after reading a web page is allowed. Use
   your host's permission rules, or a policy `deny` entry, to restrict Bash.
 - A value the agent got somewhere the guard never saw is out of scope.
-- Hooks cannot see OpenAI hosted tools or Vercel provider-executed tools.
+- The wrappers gate tools whose code runs in your process. A provider-executed or hosted tool
+  (an OpenAI hosted tool, a Vercel provider-executed tool) runs on the provider's side, so there is
+  no local `execute` or `invoke` to wrap; the Vercel wrapper passes such tools through unchanged.
 - The console approver runs in the agent's process; use the webhook or Inbin approver (phase 2) to
   keep the signing key away from the agent.
 - No model judges meaning. That is deliberate, and it is also a limit.
