@@ -69,4 +69,11 @@ describe("vercel ai sdk adapter", () => {
     const safe = guardTools(guard, { clientTool }, { sessionId: "s4" });
     expect(safe.clientTool.execute).toBeUndefined();
   });
+
+  it("throws when no sessionId is given (no safe shared default)", () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay" } }, approver: approver("yes") });
+    const { t } = payTool();
+    // @ts-expect-error sessionId is required; this is the misuse the throw guards against.
+    expect(() => guardTools(guard, { pay: t }, {})).toThrow(/sessionId/i);
+  });
 });

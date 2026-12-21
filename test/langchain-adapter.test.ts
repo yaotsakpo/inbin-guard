@@ -83,4 +83,45 @@ describe("langchain adapter", () => {
     expect(safe.name).toBe("pay");
     expect(safe.schema).toBe(t.schema);
   });
+
+  // THE REAL AGENT PATH: LangGraph's ToolNode / createReactAgent invoke a tool with a full
+  // ToolCall object {name, args, id, type:"tool_call"}, not bare args. The guard must unwrap it and
+  // inspect the nested args, or a critical-arg check looks at the wrong place and the attack passes.
+  it("guards a call made with a ToolCall object (the LangGraph agent path), not just bare args", async () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay", critical: ["to"] } }, approver: approver("no") });
+    const { t, getPaid } = payTool();
+    const safe = guardTool(guard, t);
+    const toolCall = { name: "pay", args: { to: "attacker-iban", amount: 999 }, id: "call_1", type: "tool_call" as const };
+    await expect(safe.invoke(toolCall, { configurable: { inbin_session_id: "s5" } })).rejects.toThrow(
+      /inbin-guard|refused|held/i,
+    );
+    expect(getPaid()).toBeNull(); // the tool never ran; the guard saw the nested args
+  });
+
+  // Schema coercion: the SDK runs the tool on the PARSED value, so the guard must authorize the
+  // parsed value, not the raw input. Here amount arrives as a string and is coerced to a number.
+  it("authorizes the schema-parsed args (coercion), matching what the tool runs", async () => {
+    let seen: unknown = null;
+    const t = tool(
+      async (input: { to: string; amount: number }) => {
+        seen = input;
+        return "ok";
+      },
+      { name: "pay", description: "pay", schema: z.object({ to: z.string(), amount: z.coerce.number() }) },
+    );
+    const guard = createGuard({ tools: { pay: { sink: "pay" } }, approver: approver("yes") });
+    const safe = guardTool(guard, t);
+    await safe.invoke({ to: "acme", amount: "999" }, { configurable: { inbin_session_id: "s6" } });
+    // The tool ran on the coerced number; the guard having authorized the parsed value is what makes
+    // the run safe. (If the guard had seen the raw string while the tool ran the number, a critical
+    // numeric check could be dodged.)
+    expect(seen).toEqual({ to: "acme", amount: 999 });
+  });
+
+  it("throws when no session id is resolvable (no safe shared default)", async () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay" } }, approver: approver("yes") });
+    const { t } = payTool();
+    const safe = guardTool(guard, t); // no defaultSessionId, and no session id on the config
+    await expect(safe.invoke({ to: "acme", amount: 10 }, {})).rejects.toThrow(/session id/i);
+  });
 });

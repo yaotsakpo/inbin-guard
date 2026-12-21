@@ -81,8 +81,9 @@ tool never executes. The gap each wrapper closes is named below.
 
 The stock `HumanInTheLoopMiddleware` binds an approval to the resume event, not to the action
 payload, so a call resumed from a checkpoint runs whatever arguments are present. `guardTool` binds
-the approval to the exact tool name and canonical arguments and checks it at the call, so the call
-that runs is the call that was approved.
+the approval to the exact tool name and canonical arguments and checks it at the call. It unwraps the
+ToolCall object that LangGraph's ToolNode and createReactAgent pass, and parses the args with the
+tool's own schema, so it authorizes the value the tool actually runs.
 
 ```ts
 import { guardTools } from "inbin-guard/langchain";
@@ -91,8 +92,10 @@ const safeTools = guardTools(guard, [payInvoice, sendEmail]);
 // pass safeTools to createReactAgent / bindTools as usual.
 ```
 
-The session id is read from `config.configurable.inbin_session_id` (one agent run, one session);
-the call id from the run id. `@langchain/core` is an optional peer dependency.
+Set `config.configurable.inbin_session_id` to one value per agent run (the call id is read from the
+run id). There is no safe shared default: two runs on one session id share a provenance namespace, so
+when no session id is resolvable an authorized call throws. `@langchain/core` is an optional peer
+dependency.
 
 ### OpenAI Agents SDK
 
@@ -106,16 +109,22 @@ import { guardTools } from "inbin-guard/openai";
 const agent = new Agent({ tools: guardTools(guard, [payInvoice, sendEmail]), /* ... */ });
 ```
 
-The session id is read from a field on the run context (`inbinSessionId` by default); the call id
-from the tool call. `@openai/agents` is an optional peer dependency.
+Set a session id field on the run context (`inbinSessionId` by default), one value per run; there is
+no safe shared default, so when the context has none an authorized call throws. The call id comes
+from the tool call. Wrap plain function tools (`tool(...)`), not agent-as-tools or hosted MCP tools.
+One limit: the SDK validates the model's JSON against the tool schema with a parser it keeps private,
+so the guard authorizes the JSON the model sent. If a critical argument's schema coerces, transforms
+or defaults it, the inspected value can differ from the executed one; keep critical-argument schemas
+free of coercion and transforms. `@openai/agents` is an optional peer dependency.
 
 ### Vercel AI SDK
 
 The AI SDK's own docs say that with `toolApproval` "a client that crafts a valid-looking approval for
 a schema-conforming input can bypass the human-in-the-loop step," because the approval is not bound
 to the exact input that executes. `guardTools` binds the approval to a digest of the tool name and
-canonical arguments and checks it at execution, so a crafted approval does not match. Use it instead
-of, or beneath, `toolApproval`.
+canonical arguments and checks it at execution, so a crafted approval does not match. The AI SDK
+validates and parses the input once and hands `execute` that same object, so the value the guard
+authorizes is the value the tool runs. Use it instead of, or beneath, `toolApproval`.
 
 ```ts
 import { guardTools } from "inbin-guard/vercel";
@@ -127,8 +136,8 @@ const result = await generateText({
 ```
 
 A tool's name is the key in the tool set; a tool with no `execute` (a client-side tool) passes
-through unchanged. The call id comes from the SDK's `toolCallId`. `ai` is an optional peer
-dependency.
+through unchanged. The call id comes from the SDK's `toolCallId`. `sessionId` is required (one value
+per run; there is no safe shared default). `ai` is an optional peer dependency.
 
 ## The approval binding, and OpenID AAuth
 

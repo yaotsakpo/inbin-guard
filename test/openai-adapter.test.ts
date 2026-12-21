@@ -74,4 +74,13 @@ describe("openai agents adapter", () => {
     const safe = guardTool(guard, t);
     expect(safe.name).toBe("pay");
   });
+
+  it("throws when the run context has no session id (no safe shared default)", async () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay" } }, approver: approver("yes") });
+    const { t } = payTool();
+    const safe = guardTool(guard, t); // no defaultSessionId, empty context
+    await expect(
+      safe.invoke(new RunContext({}), JSON.stringify({ to: "acme", amount: 10 }), details("c9") as never),
+    ).rejects.toThrow(/session id/i);
+  });
 });

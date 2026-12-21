@@ -9,8 +9,17 @@ import type { Guard } from "../core/guard.js";
  * arguments, and consumes it once; a held-and-refused call never reaches the tool.
  *
  * The SDK pauses and resumes tool calls via RunState, but it does not bind the approved call to the
- * executed call: a resumed run runs whatever arguments are present. This wrapper closes that by
- * authorizing the arguments at execution, so the call that runs is the call that was approved.
+ * executed call: a resumed run runs whatever arguments are present. This wrapper authorizes the
+ * arguments at execution and binds the approval to them.
+ *
+ * One limit to know: the SDK validates the model's JSON input against the tool's schema inside its
+ * own `invoke`, and the parser it uses is private (held in an internal registry, not on the tool
+ * object), so the wrapper cannot re-run it. The guard therefore authorizes the JSON-parsed input,
+ * which is what the model sent. For a tool whose schema COERCES, TRANSFORMS or DEFAULTS a critical
+ * argument (e.g. `z.coerce.number()`, `.transform()`, `.default()`), the value the guard inspects
+ * can differ from the value the tool runs. Keep critical-argument schemas free of coercion and
+ * transforms, or validate those arguments inside the tool. Plain string/number/enum fields, the
+ * common case, are unaffected.
  *
  * Usage:
  *   import { guardTool, guardTools } from "inbin-guard/openai";
@@ -25,7 +34,12 @@ import type { Guard } from "../core/guard.js";
 export type GuardToolOptions = {
   /** Field on the run context holding the session id. Default "inbinSessionId". */
   sessionIdField?: string;
-  /** Session id when the context has none. Default "default". */
+  /**
+   * Session id when the context has none. The guard tracks provenance per session, so two runs that
+   * share a session id share a provenance namespace, and one run's authority could reach another's
+   * call. There is no safe constant default. Set this ONLY when a single run uses the guard at a
+   * time. When it is unset and the context has no session id, an authorized call throws.
+   */
   defaultSessionId?: string;
   /** Observe each tool's RESULT back into the guard. */
   observeResults?: boolean;
@@ -39,7 +53,12 @@ function sessionIdOf(runContext: RunContext | undefined, opts: GuardToolOptions)
   const ctx = runContext?.context as Record<string, unknown> | undefined;
   const v = ctx?.[field];
   if (typeof v === "string" && v) return v;
-  return opts.defaultSessionId ?? "default";
+  if (opts.defaultSessionId) return opts.defaultSessionId;
+  throw new Error(
+    `inbin-guard: no session id. Put one on the run context field "${field}" (one value per agent ` +
+      `run), or pass defaultSessionId when a single run uses the guard at a time. A shared session ` +
+      `id lets one run's authority reach another run's call, so there is no safe default.`,
+  );
 }
 
 function callIdOf(details: unknown): string | undefined {

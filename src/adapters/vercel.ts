@@ -27,8 +27,13 @@ import type { Guard } from "../core/guard.js";
  */
 
 export type GuardToolsOptions = {
-  /** The guard session id for this run. One run, one session. Default "default". */
-  sessionId?: string;
+  /**
+   * The guard session id for this run. One run, one session. The guard tracks provenance per
+   * session, so two runs that share a session id share a provenance namespace, and one run's
+   * authority could reach another's call. Pass a distinct id per run (e.g. the run/request id).
+   * Required: omitting it throws, because there is no safe constant default.
+   */
+  sessionId: string;
   /** Observe each tool's RESULT back into the guard. */
   observeResults?: boolean;
 };
@@ -43,11 +48,17 @@ function callIdOf(options: ToolExecutionOptions<unknown> | undefined): string | 
 }
 
 /** Wrap one named tool. The returned tool runs the guard before its own execute. */
-export function guardTool<T extends AnyTool>(guard: Guard, name: string, tool: T, opts: GuardToolsOptions = {}): T {
+export function guardTool<T extends AnyTool>(guard: Guard, name: string, tool: T, opts: GuardToolsOptions): T {
   const execute = tool.execute;
   if (typeof execute !== "function") return tool; // nothing to gate (client-side / provider tool)
 
-  const sessionId = opts.sessionId ?? "default";
+  const sessionId = opts.sessionId;
+  if (!sessionId) {
+    throw new Error(
+      "inbin-guard: guardTools requires a sessionId (one distinct value per agent run). A shared " +
+        "session id lets one run's authority reach another run's call, so there is no safe default.",
+    );
+  }
 
   const guardedExecute = async (input: unknown, options: ToolExecutionOptions<unknown>) => {
     const callId = callIdOf(options);
@@ -63,7 +74,7 @@ export function guardTool<T extends AnyTool>(guard: Guard, name: string, tool: T
 }
 
 /** Wrap every tool in a tool set, keyed by name. Tools without an execute pass through unchanged. */
-export function guardTools<T extends ToolSet>(guard: Guard, tools: T, opts: GuardToolsOptions = {}): T {
+export function guardTools<T extends ToolSet>(guard: Guard, tools: T, opts: GuardToolsOptions): T {
   const out: Record<string, AnyTool> = {};
   for (const [name, tool] of Object.entries(tools)) {
     out[name] = guardTool(guard, name, tool as AnyTool, opts);
