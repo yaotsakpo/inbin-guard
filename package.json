@@ -1,14 +1,23 @@
 {
   "name": "inbin-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Channel-based authority for AI agents: hold actions whose values came from email or the web, keep received codes from leaving, bind approvals to the exact call.",
   "keywords": [
     "ai-agents",
+    "agent-security",
     "prompt-injection",
-    "security",
+    "tool-approval",
+    "human-in-the-loop",
+    "hitl",
+    "approval-binding",
+    "guardrails",
+    "langchain",
+    "langgraph",
+    "openai-agents",
+    "vercel-ai-sdk",
     "claude-agent-sdk",
     "mcp",
-    "guardrails"
+    "aauth"
   ],
   "author": "Yao Tsakpo",
   "type": "module",

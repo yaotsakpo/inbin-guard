@@ -1,5 +1,9 @@
 # inbin-guard
 
+An open-source TypeScript guard that binds a human approval to the exact tool call and checks it at
+execution, for LangChain/LangGraph, the OpenAI Agents SDK, the Vercel AI SDK and the Claude Agent
+SDK. Deterministic, no model in the decision. Apache-2.0.
+
 An agent reads things it should not obey: an email, a web page, a tool result. inbin-guard
 labels every value the agent sees by the channel it came from, and checks each tool call before it
 runs:
