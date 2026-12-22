@@ -53,6 +53,17 @@ describe("extractValues", () => {
   it("returns each value once", () => {
     expect(kinds("a@x.io a@x.io A@X.IO", "email")).toEqual(["a@x.io"]);
   });
+
+  it("reads a spaced IBAN as one value, not also as a phone made of its digit groups", () => {
+    const found = extractValues("pay to GB82 WEST 1234 5698 7654 32").map((v) => v.kind);
+    expect(found).toEqual(["iban"]);
+    expect(found).not.toContain("phone");
+  });
+
+  it("keeps a code even when its digits appear inside a secret in the same text", () => {
+    // 549876 is a distinct login code; it must survive even if those digits recur in a card/IBAN.
+    expect(kinds("login code 549876, iban GB82 WEST 5498 7612 3456 78", "code")).toContain("549876");
+  });
 });
 
 describe("valueKey", () => {

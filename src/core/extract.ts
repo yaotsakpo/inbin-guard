@@ -235,10 +235,27 @@ export function extractValues(input: string): FoundValue[] {
   add("code", codes(all));
   add("phone", phones(all));
   const seen = new Set<string>();
-  return found.filter((v) => {
+  const unique = found.filter((v) => {
     const k = valueKey(v);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
+  });
+  // One physical string can match more than one pattern: the digit groups of an IBAN also look like a
+  // phone number, so "GB82 WEST 1234 5698 7654 32" is read as both an iban and a phone. Keeping both
+  // reports one value twice, with two different masks. Drop a phone whose digits sit entirely inside a
+  // structured secret already found here (iban, card, ssn), since the secret is the real value and it
+  // is still indexed and still held. Only phone is dropped, never a code: a code (an OTP, a login
+  // code) is a distinct detection with egress consequences, so a coincidental digit overlap must not
+  // remove it. Compare phones against secrets alone, both sets tiny, so no O(n^2) over a long digit
+  // run.
+  const SECRET: ReadonlySet<ValueKind> = new Set(["iban", "card", "ssn"]);
+  const digits = (s: string) => s.replace(/\D+/g, "");
+  const secretDigits = unique.filter((v) => SECRET.has(v.kind)).map((v) => digits(v.value)).filter(Boolean);
+  if (!secretDigits.length) return unique;
+  return unique.filter((v) => {
+    if (v.kind !== "phone") return true;
+    const d = digits(v.value);
+    return !(d && secretDigits.some((s) => s.includes(d)));
   });
 }
