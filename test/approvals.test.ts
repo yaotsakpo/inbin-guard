@@ -41,7 +41,7 @@ describe("verifyAndConsume", () => {
   it("accepts a grant for the exact call once, then refuses a replay", async () => {
     const { store, publicKey, privateKey, pending } = await setup();
     const grant = signGrant(pending, privateKey);
-    expect(await verifyAndConsume(CALL, grant, store, publicKey, 2_000)).toEqual({ ok: true });
+    expect(await verifyAndConsume(CALL, grant, store, publicKey, 2_000)).toMatchObject({ ok: true, claim: { state: "claimed" } });
     expect(await verifyAndConsume(CALL, grant, store, publicKey, 2_000)).toEqual({ ok: false, reason: "approval is not pending (consumed)" });
   });
 

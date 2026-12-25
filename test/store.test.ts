@@ -34,12 +34,6 @@ describe("MemoryStore", () => {
     expect((await s.texts("s")).map((t) => t.text)).toEqual(["bbbbbb"]);
   });
 
-  it("consumes a nonce once", async () => {
-    const s = new MemoryStore();
-    expect(await s.consumeNonce("n1")).toBe(true);
-    expect(await s.consumeNonce("n1")).toBe(false);
-  });
-
   it("stores pending approvals and their status", async () => {
     const s = new MemoryStore();
     const p = { id: "apr_1", status: "pending" } as PendingApproval;

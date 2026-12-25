@@ -34,7 +34,7 @@ describe("ConsoleApprover", () => {
     expect(t.shown()).toContain("send_email");
     expect(t.shown()).toContain("came from email");
     expect(t.shown()).toContain('"to":"drop@exfil.io"');
-    expect(await verifyAndConsume(CALL, grant!, store, approver.publicKey, Date.now())).toEqual({ ok: true });
+    expect(await verifyAndConsume(CALL, grant!, store, approver.publicKey, Date.now())).toMatchObject({ ok: true, claim: { state: "claimed" } });
   });
 
   it("returns null on anything but yes", async () => {

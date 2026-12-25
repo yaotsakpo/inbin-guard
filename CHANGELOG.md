@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Claims and outcomes after an approval is used.
+
+- Using an approval writes a claim with the approval id, nonce, call id, digest and its scheme
+  (`jcs-sha256/v1`), the claim time and an idempotency key. All checks run before the claim, so a
+  changed call does not spend the approval.
+- Claim states `claimed`, `dispatched`, `completed`, `failed`. A claim with no final outcome after
+  `unknownAfterMs` (new option, default 10 minutes) reads as `unknown`. Claims are never released.
+- `guard.recordOutcome(approvalId, outcome)` and `guard.claimStatus(approvalId)`.
+- The LangChain, OpenAI and Vercel wrappers record dispatched, then completed or failed, around the
+  tool run.
+- `authorize` returns `idempotencyKey` for an approved call; inside the tool, `currentApproval()`
+  returns it. The key is stable for the same call in the same session, so a re-approved retry reuses it.
+- **Breaking for custom stores:** `Store.consumeNonce(nonce)` is replaced by `claim(c)` (atomic
+  insert-if-absent), `getClaim(approvalId)` and `setClaimState(approvalId, from, to, at)` (atomic
+  compare-and-set). `verifyAndConsume` now returns `{ ok: true, claim }`.
+
 ## 0.1.0
 
 Adapters for three more agent frameworks, each wrapping a tool so the guard authorizes the exact

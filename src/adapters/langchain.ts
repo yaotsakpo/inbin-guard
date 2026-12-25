@@ -1,6 +1,7 @@
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import type { Guard } from "../core/guard.js";
+import { runWithOutcome } from "../core/outcome.js";
 
 /**
  * LangChain / LangGraph adapter.
@@ -108,7 +109,7 @@ export function guardTool<T extends AnyTool>(guard: Guard, tool: T, opts: GuardT
       // call did not run. The message carries the guard's reason.
       throw new Error(a.message);
     }
-    const result = await originalInvoke(input as never, config);
+    const result = await runWithOutcome(guard, a, () => originalInvoke(input as never, config));
     if (opts.observeResults) {
       await guard.observeToolResult(sessionId, tool.name, result);
     }

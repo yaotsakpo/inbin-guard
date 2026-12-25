@@ -62,3 +62,34 @@ export type PendingApproval = {
 };
 
 export type Grant = { approvalId: string; argsSha256: string; nonce: string; signature: string };
+
+/** How argsSha256 is computed: SHA-256 over RFC 8785 canonical JSON of { tool, args }. */
+export const DIGEST_SCHEME = "jcs-sha256/v1";
+
+/**
+ * What happened to an approved call after its approval was claimed. A claim is never released, so
+ * a used approval stays used whatever its outcome; running the call again needs a new approval.
+ */
+export type ClaimState = "claimed" | "dispatched" | "completed" | "failed";
+
+/**
+ * A claim's state as read back. "unknown" is never stored: a crashed process cannot record its own
+ * crash, so a claim still claimed or dispatched after the timeout reads as unknown.
+ */
+export type ClaimStatus = ClaimState | "unknown";
+
+/** The record written when an approval is used: one per approval, keyed by its nonce. */
+export type Claim = {
+  approvalId: string;
+  nonce: string;
+  tool: string;
+  sessionId: string;
+  callId?: string;
+  argsSha256: string;
+  digestScheme: string;
+  /** Stable for the same call in the same session, so a re-approved retry reuses it downstream. */
+  idempotencyKey: string;
+  claimedAt: number;
+  updatedAt: number;
+  state: ClaimState;
+};

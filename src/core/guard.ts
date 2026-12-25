@@ -1,11 +1,11 @@
 import type { Approver } from "../approvers/console.js";
-import { createPending, verifyAndConsume } from "./approvals.js";
+import { claimStatus, createPending, verifyAndConsume } from "./approvals.js";
 import { decide } from "./decide.js";
 import { recordContent } from "./observe.js";
 import { policyHash, resolvePolicy, type PolicyInput } from "./policy.js";
 import { MemoryStore, PendingLimitError, type Store } from "./store.js";
 import { flattenToText, getPath } from "./text.js";
-import { CHANNELS, SINK_CLASSES, type Channel, type Decision, type ToolCall, type ToolSpec } from "./types.js";
+import { CHANNELS, SINK_CLASSES, type Channel, type ClaimState, type ClaimStatus, type Decision, type ToolCall, type ToolSpec } from "./types.js";
 
 export type GuardOptions = {
   tools?: Record<string, ToolSpec>;
@@ -14,10 +14,24 @@ export type GuardOptions = {
   approver?: Approver;
   /** Default 15 minutes (spec D6). */
   approvalTtlMs?: number;
+  /**
+   * A claim with no recorded outcome for this long reads as unknown. Set it above the longest a
+   * tool can run. Default 10 minutes.
+   */
+  unknownAfterMs?: number;
   now?: () => number;
 };
 
-export type Authorization = { allowed: boolean; decision: Decision; message: string; approvalId?: string };
+/** approvalId is set on every held call; idempotencyKey only when an approval was claimed. */
+export type Authorization = { allowed: boolean; decision: Decision; message: string; approvalId?: string; idempotencyKey?: string };
+
+/** The outcomes a caller reports, and the states each may follow. */
+export type Outcome = Exclude<ClaimState, "claimed">;
+const OUTCOME_FROM: Record<Outcome, readonly ClaimState[]> = {
+  dispatched: ["claimed"],
+  completed: ["claimed", "dispatched"],
+  failed: ["claimed", "dispatched"],
+};
 
 /** A highlight keeps at least this many characters of each critical argument. */
 export const MAX_HIGHLIGHT_CHARS = 10_000;
@@ -53,6 +67,7 @@ export function createGuard(opts: GuardOptions = {}) {
   const store = opts.store ?? new MemoryStore();
   const now = opts.now ?? Date.now;
   const ttl = opts.approvalTtlMs ?? 15 * 60_000;
+  const unknownAfterMs = opts.unknownAfterMs ?? 10 * 60_000;
   const approver = opts.approver;
 
   const observe = (sessionId: string, channel: Channel, content: unknown, source: string) =>
@@ -93,7 +108,28 @@ export function createGuard(opts: GuardOptions = {}) {
     }
     const v = await verifyAndConsume(call, grant, store, approver.publicKey, now());
     if (!v.ok) return { allowed: false, decision, approvalId: pending.id, message: `${explain(decision)} The approval was not valid: ${v.reason}.` };
-    return { allowed: true, decision, approvalId: pending.id, message: "approved by the owner for this exact call" };
+    return {
+      allowed: true,
+      decision,
+      approvalId: pending.id,
+      idempotencyKey: v.claim.idempotencyKey,
+      message: "approved by the owner for this exact call",
+    };
+  }
+
+  /**
+   * Records what happened to an approved call. False when there is no claim, or the claim already
+   * has a final outcome (completed and failed are final). The approval stays used either way.
+   */
+  async function recordOutcome(approvalId: string, outcome: Outcome): Promise<boolean> {
+    if (!Object.hasOwn(OUTCOME_FROM, outcome)) return false;
+    return store.setClaimState(approvalId, OUTCOME_FROM[outcome], outcome, now());
+  }
+
+  /** The claim's state, "unknown" when it has no outcome after unknownAfterMs, or null with no claim. */
+  async function claimStatusOf(approvalId: string): Promise<ClaimStatus | null> {
+    const c = await store.getClaim(approvalId);
+    return c ? claimStatus(c, now(), unknownAfterMs) : null;
   }
 
   return {
@@ -105,6 +141,8 @@ export function createGuard(opts: GuardOptions = {}) {
       observe(sessionId, tools[tool]?.channel ?? "tool_result", result, tool),
     check,
     authorize,
+    recordOutcome,
+    claimStatus: claimStatusOf,
   };
 }
 

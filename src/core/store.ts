@@ -1,4 +1,4 @@
-import type { Channel, PendingApproval, PendingStatus, ValueKind } from "./types.js";
+import type { Channel, Claim, ClaimState, PendingApproval, PendingStatus, ValueKind } from "./types.js";
 
 export type Sighting = {
   sessionId: string;
@@ -36,8 +36,14 @@ export interface Store {
   putPending(p: PendingApproval): Promise<void>;
   getPending(id: string): Promise<PendingApproval | null>;
   setPendingStatus(id: string, status: PendingStatus): Promise<void>;
-  /** True the first time a nonce is consumed, false every time after. Must be atomic. */
-  consumeNonce(nonce: string): Promise<boolean>;
+  /**
+   * Writes the claim if no claim holds its nonce yet: true the first time, false every time after.
+   * Must be atomic (insert-if-absent). A get-then-put lets two concurrent resumes both claim.
+   */
+  claim(c: Claim): Promise<boolean>;
+  getClaim(approvalId: string): Promise<Claim | null>;
+  /** Moves a claim to `to` only if its current state is one of `from`. Must be atomic (compare-and-set). */
+  setClaimState(approvalId: string, from: readonly ClaimState[], to: ClaimState, at: number): Promise<boolean>;
 }
 
 export class MemoryStore implements Store {
@@ -47,6 +53,7 @@ export class MemoryStore implements Store {
   #unreadContent = new Set<string>();
   #pending = new Map<string, PendingApproval>();
   #nonces = new Set<string>();
+  #claims = new Map<string, Claim>();
   readonly #maxTextChars: number;
 
   /** maxTextChars caps the non-owner text kept per session (oldest dropped first); owner text is always kept. */
@@ -123,9 +130,24 @@ export class MemoryStore implements Store {
     if (p) p.status = status;
   }
 
-  async consumeNonce(nonce: string): Promise<boolean> {
-    if (this.#nonces.has(nonce)) return false;
-    this.#nonces.add(nonce);
+  // No await between the check and the write, so within one process these are atomic.
+  async claim(c: Claim): Promise<boolean> {
+    if (this.#nonces.has(c.nonce)) return false;
+    this.#nonces.add(c.nonce);
+    this.#claims.set(c.approvalId, { ...c });
+    return true;
+  }
+
+  async getClaim(approvalId: string): Promise<Claim | null> {
+    const c = this.#claims.get(approvalId);
+    return c ? { ...c } : null;
+  }
+
+  async setClaimState(approvalId: string, from: readonly ClaimState[], to: ClaimState, at: number): Promise<boolean> {
+    const c = this.#claims.get(approvalId);
+    if (!c || !from.includes(c.state)) return false;
+    c.state = to;
+    c.updatedAt = at;
     return true;
   }
 }

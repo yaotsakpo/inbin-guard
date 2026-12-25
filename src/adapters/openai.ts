@@ -1,5 +1,6 @@
 import type { FunctionTool, RunContext } from "@openai/agents";
 import type { Guard } from "../core/guard.js";
+import { runWithOutcome } from "../core/outcome.js";
 
 /**
  * OpenAI Agents SDK adapter.
@@ -92,7 +93,7 @@ export function guardTool<T extends AnyFunctionTool>(guard: Guard, tool: T, opts
     const args = parseArgs(input);
     const a = await guard.authorize({ tool: tool.name, args, sessionId, callId });
     if (!a.allowed) throw new Error(a.message);
-    const result = await originalInvoke(runContext, input, details);
+    const result = await runWithOutcome(guard, a, () => originalInvoke(runContext, input, details));
     if (opts.observeResults) await guard.observeToolResult(sessionId, tool.name, result);
     return result;
   };

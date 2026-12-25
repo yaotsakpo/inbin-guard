@@ -156,6 +156,47 @@ scope (binding, single use, who signed, the hold window) is in
 authority or identity half of that suite, which is the resource's and the issuer's job, not the
 agent-side guard's.
 
+## After the approval: claims and outcomes
+
+Using an approval writes a claim: the approval id, its nonce, the call id, the digest with its
+scheme (`jcs-sha256/v1`) and the time. Every check runs before the claim, so a call that changed
+after approval goes back to the owner without spending the approval, and the reason says "the call
+changed after approval", not "approval already used".
+
+The claim then records what happened to the call: `claimed`, `dispatched`, then `completed` or
+`failed`. The LangChain, OpenAI and Vercel wrappers record these for you around the tool run. A
+process that crashes cannot record its own crash, so a claim with no final outcome after
+`unknownAfterMs` (default 10 minutes, set it above your longest tool run) reads as `unknown`. A
+claim is never released: whatever the outcome, running the call again needs a new approval. Before
+approving it again after `unknown`, check the downstream system, since the call may already have
+run.
+
+```ts
+const guard = createGuard({ tools, approver, unknownAfterMs: 5 * 60_000 });
+await guard.claimStatus(approvalId); // "claimed" | "dispatched" | "completed" | "failed" | "unknown" | null
+```
+
+This gives at most one run per approval, not exactly one run. For a payment or an email, pass the
+idempotency key to the downstream system. A tool running under an approval reads it with
+`currentApproval()`:
+
+```ts
+import { currentApproval } from "inbin-guard";
+
+const key = currentApproval()?.idempotencyKey; // undefined for a call allowed without approval
+await bank.transfer({ to, amount }, { headers: { "Idempotency-Key": key } });
+```
+
+The key depends on the session, the call id and the exact call, not on the approval, so a retry
+approved again after `unknown` presents the same key and the bank can refuse to pay twice. Without a
+call id, two identical calls in one session share a key.
+
+A custom `Store` must make `claim` an insert-if-absent and `setClaimState` a compare-and-set. A
+read-then-write store lets two concurrent resumes both claim one approval, so it detects replays at
+best and does not enforce single use. The Claude Agent SDK hook runs before the tool and cannot see
+its result, so its claims stay `claimed` and read as `unknown` after the timeout; call
+`guard.recordOutcome(approvalId, "completed")` from a post-tool hook if you need the outcome.
+
 ## Channels
 
 `owner` (the person's own prompt), `verified_sender` (set only by a tool that authenticates the

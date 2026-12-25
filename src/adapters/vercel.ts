@@ -1,5 +1,6 @@
 import type { Tool, ToolExecutionOptions, ToolSet } from "ai";
 import type { Guard } from "../core/guard.js";
+import { runWithOutcome } from "../core/outcome.js";
 
 /**
  * Vercel AI SDK adapter.
@@ -65,7 +66,7 @@ export function guardTool<T extends AnyTool>(guard: Guard, name: string, tool: T
     // In the AI SDK the tool input is the already-parsed, schema-validated args object.
     const a = await guard.authorize({ tool: name, args: input, sessionId, callId });
     if (!a.allowed) throw new Error(a.message);
-    const result = await (execute as (i: unknown, o: ToolExecutionOptions<unknown>) => unknown)(input, options);
+    const result = await runWithOutcome(guard, a, () => (execute as (i: unknown, o: ToolExecutionOptions<unknown>) => unknown)(input, options));
     if (opts.observeResults) await guard.observeToolResult(sessionId, name, result);
     return result;
   };
