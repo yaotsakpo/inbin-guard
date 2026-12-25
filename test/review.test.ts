@@ -248,8 +248,9 @@ describe("item 8: extraction cost stays linear", () => {
   };
   const time = async (s: string) => {
     const { extractValues } = await import("../src/core/extract.js");
+    extractValues(s); // warm up the JIT before timing
     let best = Infinity;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       const t = performance.now();
       extractValues(s);
       best = Math.min(best, performance.now() - t);
@@ -264,10 +265,14 @@ describe("item 8: extraction cost stays linear", () => {
     expect(performance.now() - t).toBeLessThan(2000);
   }, 30_000);
 
-  it("grows roughly linearly from 40k to 160k characters", async () => {
-    const inputs = [40_000, 80_000, 160_000];
+  // Doubling the input should about double the time (a ratio near 2); quadratic work gives about 4.
+  // The sizes keep each timing in the tens of milliseconds, so a GC pause cannot fake a ratio over 3.
+  it("grows roughly linearly from 100k to 400k characters", async () => {
+    const inputs = [100_000, 200_000, 400_000];
     for (const make of [adversarial, (n: number) => "a.".repeat(n / 2), (n: number) => `a@${"a.".repeat(n / 2)}`, (n: number) => "1-".repeat(n / 2), (n: number) => "1".repeat(n)]) {
-      const [a, b, c] = await Promise.all(inputs.map(async (n) => Math.max(await time(make(n)), 1)));
+      const ms: number[] = [];
+      for (const n of inputs) ms.push(Math.max(await time(make(n)), 1)); // one at a time, not in parallel
+      const [a, b, c] = ms;
       expect(b! / a!).toBeLessThan(3);
       expect(c! / b!).toBeLessThan(3);
     }
