@@ -1,4 +1,4 @@
-export const VERSION = "0.1.1";
+export const VERSION = "0.2.0";
 export { createGuard, explain, type Guard, type GuardOptions, type Authorization, type Outcome } from "./core/guard.js";
 export { currentApproval, runWithOutcome, type CurrentApproval } from "./core/outcome.js";
 export { ConsoleApprover, type Approver } from "./approvers/console.js";
