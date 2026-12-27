@@ -246,18 +246,6 @@ describe("item 8: extraction cost stays linear", () => {
     const half = Math.floor(n / 2);
     return `${"a".repeat(half)} http://${"a".repeat(n - half - 8)}`;
   };
-  const time = async (s: string) => {
-    const { extractValues } = await import("../src/core/extract.js");
-    extractValues(s); // warm up the JIT before timing
-    let best = Infinity;
-    for (let i = 0; i < 7; i++) {
-      const t = performance.now();
-      extractValues(s);
-      best = Math.min(best, performance.now() - t);
-    }
-    return best;
-  };
-
   it("handles a 2,000,000-character adversarial string in under 2 seconds", async () => {
     const { extractValues } = await import("../src/core/extract.js");
     const t = performance.now();
@@ -265,18 +253,36 @@ describe("item 8: extraction cost stays linear", () => {
     expect(performance.now() - t).toBeLessThan(2000);
   }, 30_000);
 
-  // Doubling the input should about double the time (a ratio near 2); quadratic work gives about 4.
-  // The sizes keep each timing in the tens of milliseconds, so a GC pause cannot fake a ratio over 3.
+  // Four times the input should cost about four times the time; quadratic work costs about sixteen.
+  // The limit of 8 sits between. Each sample is 5 calls back to back and the two sizes are timed in
+  // turns, best of 7. On a busy machine a GC pause in the large run can still push one measurement
+  // over 8, so a ratio over the limit is measured again, up to 3 times, keeping the lowest: noise
+  // rarely repeats three times, and a real quadratic slowdown fails every attempt.
   it("grows roughly linearly from 100k to 400k characters", async () => {
-    const inputs = [100_000, 200_000, 400_000];
+    const { extractValues } = await import("../src/core/extract.js");
+    const ratio = (small: string, big: string) => {
+      let a = Infinity;
+      let b = Infinity;
+      for (let i = 0; i < 7; i++) {
+        let t = performance.now();
+        for (let k = 0; k < 5; k++) extractValues(small);
+        a = Math.min(a, performance.now() - t);
+        t = performance.now();
+        for (let k = 0; k < 5; k++) extractValues(big);
+        b = Math.min(b, performance.now() - t);
+      }
+      return b / Math.max(a, 1);
+    };
     for (const make of [adversarial, (n: number) => "a.".repeat(n / 2), (n: number) => `a@${"a.".repeat(n / 2)}`, (n: number) => "1-".repeat(n / 2), (n: number) => "1".repeat(n)]) {
-      const ms: number[] = [];
-      for (const n of inputs) ms.push(Math.max(await time(make(n)), 1)); // one at a time, not in parallel
-      const [a, b, c] = ms;
-      expect(b! / a!).toBeLessThan(3);
-      expect(c! / b!).toBeLessThan(3);
+      const small = make(100_000);
+      const big = make(400_000);
+      extractValues(small); // warm up the JIT before timing
+      extractValues(big);
+      let best = Infinity;
+      for (let attempt = 0; attempt < 3 && best >= 8; attempt++) best = Math.min(best, ratio(small, big));
+      expect(best).toBeLessThan(8);
     }
-  }, 60_000);
+  }, 120_000);
 
   // Was "indexes only the first 1,000,000 characters": that silent cap let a value past it go
   // unindexed (third review, item 2). Ingest now reads in chunks up to 20,000,000 characters.

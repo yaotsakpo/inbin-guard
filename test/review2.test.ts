@@ -255,10 +255,12 @@ describe("item 8: flatten budget", () => {
     return o;
   };
 
-  it("returns a 24-level shared-reference object in under 1 second and holds it as uninspectable", async () => {
+  // Normally 0.2 to 0.5 s alone and up to 1.4 s with the whole suite running in parallel. With the
+  // flatten limits removed it runs for minutes, so 5 s cannot fail at random and still catches that.
+  it("returns a 24-level shared-reference object in under 5 seconds and holds it as uninspectable", async () => {
     const t = performance.now();
     const d = await run([OWNER], "send", { to: "sam@team.example", body: dag(24) });
-    expect(performance.now() - t).toBeLessThan(1000);
+    expect(performance.now() - t).toBeLessThan(5000);
     expect(d.verdict).toBe("hold");
     expect(rules(d)).toContain("uninspectable_args");
   }, 30_000);
