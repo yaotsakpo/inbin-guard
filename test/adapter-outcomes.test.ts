@@ -6,7 +6,7 @@ import { tool as aiTool } from "ai";
 import { z } from "zod";
 import { createGuard, type Guard } from "../src/core/guard.js";
 import { signGrant } from "../src/core/approvals.js";
-import { currentApproval } from "../src/core/outcome.js";
+import { currentApproval, runWithOutcome } from "../src/core/outcome.js";
 import { guardTool as guardLangChain } from "../src/adapters/langchain.js";
 import { guardTool as guardOpenAI } from "../src/adapters/openai.js";
 import { guardTools as guardVercel } from "../src/adapters/vercel.js";
@@ -79,6 +79,29 @@ describe.each(Object.keys(runners))("%s adapter outcomes", (name) => {
     const { guard, approver } = setup();
     await expect(run(guard, {}, true)).rejects.toThrow("bank said no");
     expect(await guard.claimStatus(approver.ids[0]!)).toBe("failed");
+  });
+});
+
+describe("runWithOutcome", () => {
+  it("throws for a refused call and never runs the tool", async () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay", critical: ["to"] } } }); // no approver: held calls are refused
+    const a = await guard.authorize({ tool: "pay", args: { to: "acme" }, sessionId: "s1" });
+    expect(a.allowed).toBe(false);
+    let ran = false;
+    await expect(
+      runWithOutcome(guard, a, () => {
+        ran = true;
+      }),
+    ).rejects.toThrow(a.message);
+    expect(ran).toBe(false);
+  });
+
+  it("runs a call allowed without an approval, with no approval in context", async () => {
+    const guard = createGuard({ tools: { pay: { sink: "pay", critical: ["to"] } } });
+    await guard.observeOwner("s1", "pay acme");
+    const a = await guard.authorize({ tool: "pay", args: { to: "acme" }, sessionId: "s1" });
+    expect(a.allowed).toBe(true);
+    expect(await runWithOutcome(guard, a, () => currentApproval())).toBeUndefined();
   });
 });
 

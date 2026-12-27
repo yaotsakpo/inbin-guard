@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** `runWithOutcome` ran the tool for a refused call. It now throws the guard's message and
+  never runs it. The LangChain, OpenAI and Vercel wrappers were not affected (they refuse before
+  calling it); code calling `runWithOutcome` directly on 0.2.0 was.
+- AAuth #8 conformance: rule 8 rows for a single approver (an ended decision is refused at dispatch,
+  recovery after `unknown` does not renew the approval, reading a completed result never runs it).
+
 ## 0.2.0
 
 Claims and outcomes after an approval is used.

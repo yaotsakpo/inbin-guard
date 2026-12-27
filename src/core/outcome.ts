@@ -16,12 +16,14 @@ export function currentApproval(): CurrentApproval | undefined {
 }
 
 /**
- * Runs a tool for an allowed call. When the call ran under an approval, records dispatched before
- * it, then completed when it returns or failed when it throws (the error is thrown on). A crash in
- * between leaves the claim without an outcome, and it reads as unknown after the timeout.
+ * Runs a tool for an allowed call, and throws without running it for a refused one. When the call
+ * ran under an approval, records dispatched before it, then completed when it returns or failed
+ * when it throws (the error is thrown on). A crash in between leaves the claim without an outcome,
+ * and it reads as unknown after the timeout.
  */
 export async function runWithOutcome<T>(guard: Guard, a: Authorization, run: () => T | Promise<T>): Promise<T> {
-  if (!a.allowed || !a.approvalId || !a.idempotencyKey) return await run();
+  if (!a.allowed) throw new Error(a.message);
+  if (!a.approvalId || !a.idempotencyKey) return await run();
   const current = { approvalId: a.approvalId, idempotencyKey: a.idempotencyKey };
   await guard.recordOutcome(current.approvalId, "dispatched");
   let out: T;
