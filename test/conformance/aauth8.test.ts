@@ -2,9 +2,7 @@
  * AAuth #8 conformance harness (agent side).
  *
  * Runs the openid/aauth#8 fixture cases that fall within inbin-guard's scope: binding an approval
- * to the exact proposal, single use, issuer-vs-agent signing, the hold window, and rule 8's
- * decision lifetime for a single approver (the decision end governs the first effect, recovery does
- * not renew it, reading a result is not running it). It does NOT
+ * to the exact proposal, single use, issuer-vs-agent signing, and the hold window. It does NOT
  * implement the authority or identity half of the suite (signatory authority, approver-is-
  * authority-subject, cross-issuer identity links); those cases are out of scope and are not faked.
  *
@@ -12,23 +10,15 @@
  *   proposal           -> a ToolCall (tool + canonical args). r3_s256 of the proposal == argsSha256.
  *   approval evidence  -> a signed Grant (signGrant, Ed25519), minted by the approver's key.
  *   resource execution -> verifyAndConsume at the dispatch boundary.
- *   single use         -> store.claim (atomic insert-if-absent; true once, false after).
- *   first effect       -> the claim's outcome: claimed, dispatched, completed or failed. A claim
- *                         with no outcome after unknownAfterMs reads as unknown; none is released.
- *
- * Joint approvals (two or more signatories, each with an own decision end) are out of scope:
- * inbin-guard has one approver per call.
+ *   single use         -> store.consumeNonce (atomic; true once, false after).
  *
  * Run: npx vitest run test/conformance/aauth8.test.ts
  */
 import { describe, it, expect } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { createPending, signGrant, verifyAndConsume } from "../../src/core/approvals.js";
-import { createGuard } from "../../src/core/guard.js";
-import { runWithOutcome } from "../../src/core/outcome.js";
-import type { Approver } from "../../src/approvers/console.js";
 import { MemoryStore } from "../../src/core/store.js";
-import type { ToolCall, Decision, Grant } from "../../src/core/types.js";
+import type { ToolCall, Decision } from "../../src/core/types.js";
 
 const now = () => 1_700_000_000_000;
 const ttl = 60 * 60 * 1000; // the fixtures' one-hour hold (10:00 -> 11:00)
@@ -116,95 +106,5 @@ describe("AAuth #8 cases in inbin-guard scope", () => {
     const r = await verifyAndConsume(P1, grant, store, publicKey, now() + ttl + 1);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toMatch(/expired/);
-  });
-});
-
-// Rule 8 rows, through the guard as an agent framework uses it. The clock is controlled, the
-// approver signs with a key the agent does not hold, and it remembers every grant it gave.
-function rule8Guard(opts: { decideAfterMs?: number } = {}) {
-  const clock = { t: now() };
-  const { publicKey, privateKey } = approverKeys();
-  const grants: Grant[] = [];
-  const store = new MemoryStore();
-  const approver: Approver = {
-    publicKey,
-    async request(p) {
-      clock.t += opts.decideAfterMs ?? 0; // the owner takes this long to decide
-      const g = signGrant(p, privateKey);
-      grants.push(g);
-      return g;
-    },
-  };
-  const guard = createGuard({
-    tools: { pay_invoice: { sink: "pay", critical: ["payee"] } },
-    approver,
-    store,
-    approvalTtlMs: ttl,
-    unknownAfterMs: 5 * 60_000,
-    now: () => clock.t,
-  });
-  return { guard, clock, grants, publicKey, store };
-}
-
-describe("AAuth #8 rule 8, single approver: the decision end governs the first effect", () => {
-  it("an approval whose end passed before dispatch is refused, and the payment never runs", async () => {
-    const { guard } = rule8Guard({ decideAfterMs: ttl + 1 });
-    let paid = 0;
-    const a = await guard.authorize(P1);
-    await expect(
-      runWithOutcome(guard, a, () => {
-        paid++;
-      }),
-    ).rejects.toThrow(/expired/);
-    expect(a.allowed).toBe(false);
-    expect(a.message).toMatch(/expired/);
-    expect(paid).toBe(0);
-    expect(await guard.claimStatus(a.approvalId!)).toBeNull(); // nothing was claimed
-  });
-
-  it("control: the same approval given inside its window runs once", async () => {
-    const { guard } = rule8Guard({ decideAfterMs: ttl - 1 });
-    let paid = 0;
-    const a = await guard.authorize(P1);
-    await runWithOutcome(guard, a, () => {
-      paid++;
-    });
-    expect(a.allowed).toBe(true);
-    expect(paid).toBe(1);
-    expect(await guard.claimStatus(a.approvalId!)).toBe("completed");
-  });
-
-  it("recovery does not renew: after an unknown outcome the old approval stays spent", async () => {
-    const { guard, clock, grants, publicKey, store } = rule8Guard();
-    const a = await guard.authorize(P1);
-    await guard.recordOutcome(a.approvalId!, "dispatched"); // then the process crashes
-    clock.t += 5 * 60_000 + 1;
-    expect(await guard.claimStatus(a.approvalId!)).toBe("unknown");
-
-    // Re-presenting the old grant, still inside its own hold window, is refused.
-    const replay = await verifyAndConsume(P1, grants[0]!, store, publicKey, clock.t);
-    expect(replay).toEqual({ ok: false, reason: "approval is not pending (consumed)" });
-
-    const retry = await guard.authorize(P1);
-    expect(grants).toHaveLength(2); // the owner was asked again
-    expect(retry.approvalId).not.toBe(a.approvalId);
-    expect(retry.idempotencyKey).toBe(a.idempotencyKey); // so the bank can refuse a double payment
-    expect(await guard.claimStatus(a.approvalId!)).toBe("unknown"); // the old claim is not released
-  });
-
-  it("reading a committed result is not running it: status reads never authorize a payment", async () => {
-    const { guard, grants } = rule8Guard();
-    let paid = 0;
-    const a = await guard.authorize(P1);
-    await runWithOutcome(guard, a, () => {
-      paid++;
-    });
-    for (let i = 0; i < 3; i++) expect(await guard.claimStatus(a.approvalId!)).toBe("completed");
-    expect(paid).toBe(1);
-    expect(grants).toHaveLength(1);
-    // A second payment of the same proposal is a new effect and needs a new decision.
-    const again = await guard.authorize(P1);
-    expect(grants).toHaveLength(2);
-    expect(again.approvalId).not.toBe(a.approvalId);
   });
 });

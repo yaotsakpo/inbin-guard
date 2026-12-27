@@ -1,30 +1,12 @@
 # Changelog
 
-## 0.2.1
+## 0.2.0 (withdrawn)
 
-- **Fix:** `runWithOutcome` ran the tool for a refused call. It now throws the guard's message and
-  never runs it. The LangChain, OpenAI and Vercel wrappers were not affected (they refuse before
-  calling it); code calling `runWithOutcome` directly on 0.2.0 was.
-- AAuth #8 conformance: rule 8 rows for a single approver (an ended decision is refused at dispatch,
-  recovery after `unknown` does not renew the approval, reading a completed result never runs it).
-
-## 0.2.0
-
-Claims and outcomes after an approval is used.
-
-- Using an approval writes a claim with the approval id, nonce, call id, digest and its scheme
-  (`jcs-sha256/v1`), the claim time and an idempotency key. All checks run before the claim, so a
-  changed call does not spend the approval.
-- Claim states `claimed`, `dispatched`, `completed`, `failed`. A claim with no final outcome after
-  `unknownAfterMs` (new option, default 10 minutes) reads as `unknown`. Claims are never released.
-- `guard.recordOutcome(approvalId, outcome)` and `guard.claimStatus(approvalId)`.
-- The LangChain, OpenAI and Vercel wrappers record dispatched, then completed or failed, around the
-  tool run.
-- `authorize` returns `idempotencyKey` for an approved call; inside the tool, `currentApproval()`
-  returns it. The key is stable for the same call in the same session, so a re-approved retry reuses it.
-- **Breaking for custom stores:** `Store.consumeNonce(nonce)` is replaced by `claim(c)` (atomic
-  insert-if-absent), `getClaim(approvalId)` and `setClaimState(approvalId, from, to, at)` (atomic
-  compare-and-set). `verifyAndConsume` now returns `{ ok: true, claim }`.
+Published 2026-12-25, then withdrawn and reverted. It added a ledger of what happened after an
+approval was used (claim states, unknown after a timeout, an idempotency key). That answers what
+happened after a call was allowed, not who may authorize it, so it is outside this package's
+purpose. It also changed the `Store` interface and shipped a bug (`runWithOutcome` could run a
+refused call). Use 0.1.1; the next release will be numbered above 0.2.0.
 
 ## 0.1.0
 
