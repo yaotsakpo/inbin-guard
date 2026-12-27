@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - **Fix:** `runWithOutcome` ran the tool for a refused call. It now throws the guard's message and
   never runs it. The LangChain, OpenAI and Vercel wrappers were not affected (they refuse before

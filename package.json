@@ -1,6 +1,6 @@
 {
   "name": "inbin-guard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Channel-based authority for AI agents: hold actions whose values came from email or the web, keep received codes from leaving, bind approvals to the exact call.",
   "keywords": [
     "ai-agents",
